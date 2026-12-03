@@ -1,12 +1,14 @@
-from typing import Callable, Optional
+from typing import Callable, Optional, Union
 
 from langchain_core.tools import tool
 
 from outlook_service import send_email, validate
 
-# Set by main.py: shows the email and returns True only if the user typed "yes".
+# Set by main.py (terminal): shows the email and returns True only if the user typed "yes".
+# Set by web.py (browser): stores the email for the Send/Cancel buttons and returns a message string,
+# so the tool itself never sends from the web UI.
 # Sending is gated here, in code - not only by the model following its prompt.
-confirm_send: Optional[Callable[[str, str, str], bool]] = None
+confirm_send: Optional[Callable[[str, str, str], Union[bool, str]]] = None
 
 
 @tool
@@ -30,6 +32,9 @@ def send_outlook_email(
     problem = validate(recipient, subject, body)
     if problem:
         return f"Not sent: {problem}"
-    if confirm_send is None or not confirm_send(recipient, subject, body):
+    decision = confirm_send(recipient, subject, body) if confirm_send else False
+    if isinstance(decision, str):  # web UI: preview shown with Send/Cancel buttons; web.py sends on click
+        return decision
+    if decision is not True:
         return "Not sent: the user did not confirm. Email was not sent."
     return send_email(recipient=recipient, subject=subject, body=body)

@@ -7,5 +7,8 @@ rich>=13
 requests
 msal                 # only for EMAIL_BACKEND=graph
 pywin32              # Outlook desktop sending (Windows, classic Outlook)
+fastapi>=0.110       # web chat UI (web.py)
+uvicorn>=0.29
+jinja2>=3.1          # renders templates/index.html
 # Only needed for PROVIDER=ollama:
 # langchain-ollama>=1.0
