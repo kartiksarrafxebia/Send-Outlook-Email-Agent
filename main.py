@@ -1,30 +1,27 @@
-import re
-
 from langchain.agents import create_agent
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.prompt import Prompt
+from rich.table import Table
 from rich.text import Text
-from currency_convertor_tool import convert_currency
+
+import outlook_tool
 from config import describe, get_llm
+from outlook_tool import send_outlook_email
 from prompts import SYSTEM_PROMPT
 
 console = Console()
-
-# LaTeX that models sometimes emit, mapped to plain symbols a terminal can show.
-LATEX_SYMBOLS = {
-    r"\times": "×", r"\div": "÷", r"\cdot": "·", r"\pm": "±", r"\approx": "≈", r"\neq": "≠",
-    r"\leq": "≤", r"\geq": "≥", r"\sqrt": "√", r"\%": "%", r"\,": " ", r"\;": " ", r"\quad": "  ",
-}
+MAX_HISTORY = 20  # messages kept between turns, so "yes" or "make it shorter" refers to the last draft
+status = None     # the "Working..." spinner, paused while asking for confirmation
 
 
-def create_currency_covertor_agent():
+def create_send_outlook_email_agent():
 
     llm = get_llm()
 
     tools = [
-        convert_currency
+        send_outlook_email
     ]
 
     agent = create_agent(
@@ -36,16 +33,14 @@ def create_currency_covertor_agent():
     return agent
 
 
-def ask_covertor(agent, question):
+def ask_send_outlook_email(agent, history, question):
+    """Send the question with the conversation so far; returns (answer, updated history)."""
 
+    messages = history + [("user", question)]
     for attempt in (1, 2):
         try:
-            response = agent.invoke({
-                "messages": [
-                    ("user", question)
-                ]
-            })
-            return response["messages"][-1].content
+            response = agent.invoke({"messages": messages})
+            return response["messages"][-1].content, response["messages"][-MAX_HISTORY:]
         except Exception as e:
             # Free models sometimes send a malformed tool call, which Groq rejects outright: try once more.
             if attempt == 1 and "tool call validation failed" in str(e):
@@ -53,24 +48,35 @@ def ask_covertor(agent, question):
             raise
 
 
-def clean_answer(text: str) -> str:
-    """Turn LaTeX-style maths into plain text so the terminal shows 7 ÷ 0, not \\(7 \\div 0\\)."""
-    text = re.sub(r"\\frac\{([^{}]*)\}\{([^{}]*)\}", r"(\1) / (\2)", text)
-    text = re.sub(r"\\text\{([^{}]*)\}", r"\1", text)
-    for latex, symbol in LATEX_SYMBOLS.items():
-        text = text.replace(latex, symbol)
-    text = re.sub(r"\\[()\[\]]", "", text)        # \( \) \[ \] maths delimiters
-    text = re.sub(r"\$\$?([^$\n]+?)\$\$?", r"\1", text)  # $...$ and $$...$$
-    return text.replace("{", "").replace("}", "").strip()
+def confirm_in_terminal(recipient, subject, body):
+    """Show the exact email and send only on an explicit 'yes'."""
+
+    if status:
+        status.stop()
+    preview = Table.grid(padding=(0, 2))
+    preview.add_column(style="bold")
+    preview.add_column()
+    preview.add_row("To", recipient)
+    preview.add_row("Subject", subject)
+    preview.add_row("Body", body)
+    console.print(Panel(preview, title="[bold yellow]Email preview[/]", title_align="left",
+                        border_style="yellow", padding=(0, 1)))
+    try:
+        answer = Prompt.ask("[bold yellow]Send this email?[/] (yes/no)", default="no")
+    except (EOFError, KeyboardInterrupt):
+        answer = "no"
+    approved = answer.strip().lower() in ("yes", "y")
+    console.print("[green]Sending...[/]" if approved else "[red]Email not sent.[/]")
+    if status:
+        status.start()
+    return approved
 
 
 def friendly_error(e: Exception) -> str:
     msg = str(e)
     if "tokens per day" in msg or "(TPD)" in msg:
-        wait = re.search(r"try again in ([\dhms.]+)", msg)
-        return ("Today's free token limit for this model is used up"
-                + (f" (try again in {wait.group(1).split('.')[0]}s)" if wait else "")
-                + ".\nSwitch model for this window:  set MODEL=openai/gpt-oss-20b")
+        return ("Today's free token limit for this model is used up.\n"
+                "Switch model for this window:  set MODEL=openai/gpt-oss-20b")
     if "429" in msg or "rate limit" in msg.lower():
         return "Too many requests this minute. Wait a few seconds and ask again."
     if "401" in msg or "invalid api key" in msg.lower():
@@ -79,20 +85,23 @@ def friendly_error(e: Exception) -> str:
 
 
 def main():
+    global status
 
-    agent = create_currency_covertor_agent()
+    agent = create_send_outlook_email_agent()
+    outlook_tool.confirm_send = confirm_in_terminal
+    history = []
 
     console.print(Panel(
-        Text.assemble(("CURRENTCY CONVERTOR AI AGENT\n", "bold cyan"),
+        Text.assemble(("SEND OUTLOOK EMAIL AGENT\n", "bold cyan"),
                       (f"Model: {describe()}\n", "dim"),
-                      ("Try: Convert 100 USD to INR  ·  Convert 100 EUR to GBP\n", "dim"),
-                      ("Type exit to quit", "dim")),
+                      ("Try: Draft an email to someone@example.com about tomorrow's meeting\n", "dim"),
+                      ("Nothing is sent until you type yes at the preview  ·  Type exit to quit", "dim")),
         border_style="cyan", expand=False, padding=(1, 4)))
 
     while True:
 
         try:
-            question = Prompt.ask("\n[bold green]You[/]").strip().lstrip("\ufeff")  # PowerShell pipes may add a BOM
+            question = Prompt.ask("\n[bold green]You[/]").strip().lstrip("﻿")  # PowerShell pipes may add a BOM
         except (EOFError, KeyboardInterrupt):  # Ctrl+C / Ctrl+Z or end of piped input
             console.print("\n[cyan]Goodbye![/]")
             break
@@ -105,12 +114,14 @@ def main():
             continue
 
         try:
-            with console.status("[cyan]Coverting...[/]", spinner="dots"):
-                answer = ask_covertor(agent, question)
-            console.print(Panel(Markdown(clean_answer(answer)), title="[bold cyan]Currency Convertor Agent[/]",
+            with console.status("[cyan]Working...[/]", spinner="dots") as status:
+                answer, history = ask_send_outlook_email(agent, history, question)
+            status = None
+            console.print(Panel(Markdown(answer.strip()), title="[bold cyan]Outlook Email Agent[/]",
                                 title_align="left", border_style="cyan", padding=(0, 1)))
 
         except Exception as e:
+            status = None
             console.print(Panel(friendly_error(e), title="[bold red]Error[/]", title_align="left",
                                 border_style="red", padding=(0, 1)))
 

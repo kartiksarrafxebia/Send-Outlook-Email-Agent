@@ -5,5 +5,7 @@ langgraph>=1.0
 python-dotenv>=1.0
 rich>=13
 requests
+msal                 # only for EMAIL_BACKEND=graph
+pywin32              # Outlook desktop sending (Windows, classic Outlook)
 # Only needed for PROVIDER=ollama:
 # langchain-ollama>=1.0
