@@ -40,16 +40,6 @@
   .error { align-self: flex-start; color: var(--err); border: 1px solid var(--err); background: var(--panel); white-space: pre-wrap; }
   .status { align-self: center; font-size: 13px; color: var(--muted); }
   .status.ok { color: var(--ok); } .status.err { color: var(--err); }
-  .preview { align-self: flex-start; width: min(100%, 520px); background: var(--warn-bg);
-             border: 1px solid var(--warn-border); border-radius: 12px; padding: 14px 16px; }
-  .preview h2 { margin: 0 0 10px; font-size: 15px; }
-  .preview dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 14px; }
-  .preview dt { font-weight: 600; } .preview dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .preview .actions { display: flex; gap: 8px; }
-  .preview button { border-radius: 8px; padding: 8px 16px; font: inherit; cursor: pointer; border: 1px solid var(--border); }
-  .preview .yes { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
-  .preview .no { background: var(--panel); color: var(--text); }
-  .preview button:disabled { opacity: .5; cursor: default; }
   .typing { align-self: flex-start; color: var(--muted); font-size: 14px; }
   form { display: flex; gap: 8px; padding: 12px 16px; background: var(--panel); border-top: 1px solid var(--border); }
   form .inner { max-width: 760px; margin: 0 auto; width: 100%; display: flex; gap: 8px; }
@@ -73,7 +63,7 @@
 <main id="scroll">
   <div class="chat" id="chat">
     <p class="hint">Try: “Draft an email to john@example.com saying tomorrow's meeting moves to 3 pm”.<br>
-      Nothing is sent until you click <b>Send</b> on the email preview.</p>
+      Nothing is sent until you confirm </p>
   </div>
 </main>
 
@@ -106,37 +96,6 @@ function add(cls, text, markdown = false) {
 
 function setBusy(on) { busy = on; send.disabled = on; }
 
-function showPreview(m) {
-  const box = document.createElement("div");
-  box.className = "preview";
-  const h = document.createElement("h2"); h.textContent = "Email preview"; box.appendChild(h);
-  const dl = document.createElement("dl");
-  [["To", m.recipient], ["Subject", m.subject], ["Body", m.body]].forEach(([k, v]) => {
-    const dt = document.createElement("dt"); dt.textContent = k;
-    const dd = document.createElement("dd"); dd.textContent = v;
-    dl.append(dt, dd);
-  });
-  box.appendChild(dl);
-  const actions = document.createElement("div"); actions.className = "actions";
-  const yes = document.createElement("button"); yes.className = "yes"; yes.textContent = "Send";
-  const no = document.createElement("button"); no.className = "no"; no.textContent = "Cancel";
-  actions.append(yes, no); box.appendChild(actions);
-  chat.appendChild(box); down();
-
-  async function decide(approve) {
-    yes.disabled = no.disabled = true;
-    yes.textContent = approve ? "Sending…" : "Send";
-    try {
-      const r = await post("/api/decision", { session_id: sessionId, approve });
-      add("status " + (r.ok ? "ok" : approve ? "err" : ""), r.result || r.detail || "Done.");
-    } catch (e) { add("msg error", String(e)); }
-    yes.textContent = "Send";
-    actions.remove();
-  }
-  yes.onclick = () => decide(true);
-  no.onclick = () => decide(false);
-}
-
 async function post(url, body) {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
@@ -148,11 +107,7 @@ document.getElementById("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = input.value.trim();
   if (!text || busy) return;
-  // A new message replaces any preview still waiting for a click.
-  document.querySelectorAll(".preview .actions").forEach(a => {
-    a.parentElement.appendChild(Object.assign(document.createElement("div"), { className: "status", textContent: "Replaced by your next message." }));
-    a.remove();
-  });
+  
   input.value = ""; input.style.height = "";
   add("msg user", text);
   setBusy(true);
@@ -162,7 +117,7 @@ document.getElementById("form").addEventListener("submit", async (e) => {
     typing.remove();
     if (r.error) add("msg error", r.error);
     else add("msg bot", r.answer || "(no reply)", true);
-    if (r.pending) showPreview(r.pending);
+    
   } catch (err) { typing.remove(); add("msg error", String(err.message || err)); }
   setBusy(false); input.focus();
 });

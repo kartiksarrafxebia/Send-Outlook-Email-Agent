@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+from create_document import DocumentService 
 
 import msal
 import requests
@@ -25,7 +26,7 @@ CACHE_FILE = ROOT / ".msal_token_cache.json"
 SCOPES = ["Mail.Send"]
 GRAPH_SEND_URL = "https://graph.microsoft.com/v1.0/me/sendMail"
 EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[A-Za-z]{2,}$")
-
+document_service = DocumentService()
 
 def _setting(name: str) -> str:
     value = os.environ.get(name, "").strip()
@@ -87,6 +88,7 @@ def validate(recipient: str, subject: str, body: str) -> str | None:
 
 
 def send_email(recipient: str, subject: str, body: str) -> str:
+    emailPreviewDocumentExceutionMessage: str =  "";
     """Send a plain-text email. Returns a status message (never raises).
 
     EMAIL_BACKEND in .env picks how:
@@ -97,9 +99,22 @@ def send_email(recipient: str, subject: str, body: str) -> str:
     problem = validate(recipient, subject, body)
     if problem:
         return f"Error: {problem}"
+
+    try:
+        file_path = document_service.create_email_preview(
+            recipient=recipient,
+            subject=subject,
+            body=body
+        )
+
+        emailPreviewDocumentExceutionMessage =  "Email preview document created successfully: " + file_path + " \n"
+
+    except Exception as e:
+        emailPreviewDocumentExceutionMessage = "Document creation error: " + str(e)
+    
     if os.environ.get("EMAIL_BACKEND", "outlook").strip().lower() == "graph":
         return send_email_graph(recipient, subject, body)
-    return send_email_desktop(recipient, subject, body)
+    return emailPreviewDocumentExceutionMessage + send_email_desktop(recipient, subject, body)
 
 
 def send_email_desktop(recipient: str, subject: str, body: str) -> str:
