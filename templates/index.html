@@ -40,6 +40,16 @@
   .error { align-self: flex-start; color: var(--err); border: 1px solid var(--err); background: var(--panel); white-space: pre-wrap; }
   .status { align-self: center; font-size: 13px; color: var(--muted); }
   .status.ok { color: var(--ok); } .status.err { color: var(--err); }
+  .confirm { align-self: flex-start; width: min(100%, 560px); background: var(--warn-bg);
+             border: 1px solid var(--warn-border); border-radius: 12px; padding: 14px 16px; }
+  .confirm h2 { margin: 0 0 10px; font-size: 15px; }
+  .confirm dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 14px; }
+  .confirm dt { font-weight: 600; } .confirm dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .confirm .actions { display: flex; gap: 8px; }
+  .confirm button { border-radius: 8px; padding: 8px 16px; font: inherit; cursor: pointer; border: 1px solid var(--border); }
+  .confirm .yes { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .confirm .no { background: var(--panel); color: var(--text); }
+  .confirm button:disabled { opacity: .5; cursor: default; }
   .typing { align-self: flex-start; color: var(--muted); font-size: 14px; }
   form { display: flex; gap: 8px; padding: 12px 16px; background: var(--panel); border-top: 1px solid var(--border); }
   form .inner { max-width: 760px; margin: 0 auto; width: 100%; display: flex; gap: 8px; }
@@ -69,7 +79,7 @@
 
 <form id="form">
   <div class="inner">
-    <textarea id="input" rows="1" placeholder="Type your request… (Enter to send, Shift+Enter for a new line)" autofocus></textarea>
+    <textarea id="input" rows="1" maxlength="{{ max_length }}" placeholder="Type your request… (Enter to send, Shift+Enter for a new line)" autofocus></textarea>
     <button id="send" type="submit">Send</button>
   </div>
 </form>
@@ -99,15 +109,59 @@ function setBusy(on) { busy = on; send.disabled = on; }
 async function post(url, body) {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || ("Request failed (" + res.status + ")"));
+  if (!res.ok) throw new Error(errorText(data.detail) || ("Request failed (" + res.status + ")"));
   return data;
+}
+
+// FastAPI's `detail` can be a string or a list of {msg} objects: always turn it into readable text.
+function errorText(detail) {
+  if (!detail) return "";
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map(d => (d && d.msg) || String(d)).join("; ");
+  return detail.msg || JSON.stringify(detail);
+}
+
+// The email waiting for confirmation: nothing is sent until Send is clicked.
+function showConfirm(email) {
+  const box = document.createElement("div");
+  box.className = "confirm";
+  const h = document.createElement("h2"); h.textContent = "Send this email?"; box.appendChild(h);
+  const dl = document.createElement("dl");
+  for (const [label, value] of [["To", email.recipient], ["Subject", email.subject], ["Body", email.body]]) {
+    dl.appendChild(Object.assign(document.createElement("dt"), { textContent: label }));
+    dl.appendChild(Object.assign(document.createElement("dd"), { textContent: value }));
+  }
+  box.appendChild(dl);
+  const actions = document.createElement("div"); actions.className = "actions";
+  const yes = Object.assign(document.createElement("button"), { className: "yes", type: "button", textContent: "Send" });
+  const no = Object.assign(document.createElement("button"), { className: "no", type: "button", textContent: "Cancel" });
+  actions.append(yes, no); box.appendChild(actions);
+  chat.appendChild(box); down();
+
+  const decide = async (approve) => {
+    yes.disabled = no.disabled = true;
+    try {
+      const r = await post("/api/decision", { session_id: sessionId, approve });
+      actions.replaceWith(Object.assign(document.createElement("div"),
+        { className: "status " + (r.ok ? "ok" : "err"), textContent: r.result }));
+    } catch (err) {
+      yes.disabled = no.disabled = false;
+      add("msg error", String(err.message || err));
+    }
+    down();
+  };
+  yes.onclick = () => decide(true);
+  no.onclick = () => decide(false);
 }
 
 document.getElementById("form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (busy) return;
   const text = input.value.trim();
-  if (!text || busy) return;
-  
+  if (!text) { add("status err", "Please type a request first."); input.focus(); return; }
+  // A new message replaces any email still waiting for a click (the server forgets it too).
+  document.querySelectorAll(".confirm .actions").forEach(a => a.replaceWith(Object.assign(
+    document.createElement("div"), { className: "status", textContent: "Not sent: replaced by your next message." })));
   input.value = ""; input.style.height = "";
   add("msg user", text);
   setBusy(true);
@@ -117,7 +171,7 @@ document.getElementById("form").addEventListener("submit", async (e) => {
     typing.remove();
     if (r.error) add("msg error", r.error);
     else add("msg bot", r.answer || "(no reply)", true);
-    
+    if (r.pending) showConfirm(r.pending);
   } catch (err) { typing.remove(); add("msg error", String(err.message || err)); }
   setBusy(false); input.focus();
 });

@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 # Microsoft sign-in tokens - never commit
 .msal_token_cache.json
+# Saved drafts and email preview documents (contain email content)
+drafts/
+email_preview_*.docx
